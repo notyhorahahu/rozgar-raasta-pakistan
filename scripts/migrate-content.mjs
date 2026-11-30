@@ -29,8 +29,11 @@
 //   records are type 'guide'); description = eligibility <- eligibility;
 //   verification_status: 'unverified' -> 'unverified', 'open'/'closed'
 //   -> 'verified'; source_domain <- hostname of sourceUrl;
-//   guides.published <- PKT date gate (date <= today in Asia/Karachi,
-//   the same rule as isPublished() in src/data/guides.ts);
+//   guides.published <- ALWAYS true (permanent fix, 30 Nov 2026).
+//   The PKT date gate lives in src/lib/content.ts getGuides() /
+//   getGuideBySlug(), which hides future-dated guides until their date.
+//   Seeding published=false for future guides hid them from the list
+//   forever (the list query is WHERE published = true).
 //   guides.created_at <- frontmatter date, updated_at <- frontmatter
 //   updated; seo_title/seo_description <- title/description.
 // - The script needs DATABASE_URL in the environment; it does NOT read
@@ -228,8 +231,16 @@ const guides = guideFiles.map((file) => {
 		tags: Array.isArray(fm.tags) ? fm.tags.map(String) : [],
 		body: parsed.body,
 		featured: fm.featured === true,
-		// PKT date gate — same rule as isPublished() in src/data/guides.ts.
-		published: dateStr <= todayPKT(),
+		// published is ALWAYS true here (permanent fix, 30 Nov 2026).
+		// It must NOT follow the PKT date gate: seeding future guides
+		// with published=false hid them from the /guides LIST forever,
+		// because the list query is WHERE published = true and nothing
+		// flips the flag when the date arrives (28/29/30 Nov guides all
+		// hit this trap). Date visibility is the PKT date gate in
+		// src/lib/content.ts getGuides()/getGuideBySlug(), which hides
+		// future-dated guides until their date — `published` now means
+		// only "an admin has not unpublished this".
+		published: true,
 		publish_date: dateStr,
 		seo_title: fm.title ?? null,
 		seo_description: fm.description ?? null,
@@ -307,7 +318,7 @@ if (printSql) {
 		const { writeFileSync } = await import('node:fs');
 		writeFileSync(sqlFile, out + '\n', 'utf8');
 		console.log(`Wrote ${opportunities.length} opportunity + ${guides.length} guide INSERTs to ${sqlFile}`);
-		console.log(`Guides with published = false (future-dated, PKT today ${todayPKT()}): ${guides.filter((g) => !g.published).map((g) => g.slug).join(', ')}`);
+		console.log(`Future-dated guides (hidden by the PKT date gate until their date, PKT today ${todayPKT()}): ${guides.filter((g) => g.publish_date > todayPKT()).map((g) => g.slug).join(', ') || '(none)'}`);
 	} else {
 		console.log(out);
 	}
@@ -348,11 +359,11 @@ try {
 			guideInserted += r.rowCount;
 		}
 		await client.query('COMMIT');
-		const futureGuides = guides.filter((g) => !g.published).map((g) => g.slug);
+		const futureGuides = guides.filter((g) => g.publish_date > todayPKT()).map((g) => g.slug);
 		console.log('Content migration complete.');
 		console.log(`Opportunities: ${oppInserted} inserted, ${opportunities.length - oppInserted} skipped (already present), ${opportunities.length} total in source.`);
 		console.log(`Guides: ${guideInserted} inserted, ${guides.length - guideInserted} skipped (already present), ${guides.length} total in source.`);
-		console.log(`Guides with published = false (future-dated, PKT today ${todayPKT()}): ${futureGuides.length ? futureGuides.join(', ') : '(none)'}`);
+		console.log(`Future-dated guides (hidden by the PKT date gate until their date, PKT today ${todayPKT()}): ${futureGuides.length ? futureGuides.join(', ') : '(none)'}`);
 	} catch (err) {
 		await client.query('ROLLBACK');
 		throw err;
